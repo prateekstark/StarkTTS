@@ -1,0 +1,7 @@
+.venv/
+models/
+output/
+__pycache__/
+*.pyc
+*.wav
+01-question-bank.md
