@@ -48,18 +48,16 @@ cd StarkTTS
 ./tts.py render -i "https://github.com/ombharatiya/ai-system-design-guide/blob/main/00-interview-prep/02-answer-frameworks.md"
 ```
 
-## Teaching delivery (`--teacher`, and StarkRapidStudy's default voice)
+## Teaching delivery (`--teacher`, and StarkRapidStudy's default voices)
 
-For lessons, narration is synthesized **sentence by sentence** instead of in long concatenated chunks — Kokoro gets clean sentence-final intonation, short breathing pauses land between sentences, and over-long sentences fall back to clauses with shorter pauses. The teaching preset (`KokoroEngine.synthesize_teacher`, or `--teacher` on render) uses the clearest voice at an unhurried pace:
+Naturalness turned out to be mostly about delivery, not the model (there is no newer official Kokoro English model than v1.0 — checked upstream):
 
-- voice `af_bella` (crisp enunciation) instead of the expressive `af_heart`
-- speed `0.92` (~150 words/minute instead of ~170)
-- pauses: 0.22 s after each sentence, 0.08 s between clauses of an over-long sentence
+- **Flowing prosody:** neighbouring sentences are grouped into one synthesis call (up to ~220 chars) so intonation carries across them, with a short breathing pause between groups. Isolating every sentence resets the melody each time and sounds robotic; so does slowing the voice down.
+- **Natural speed:** Kokoro sounds most human at 1.0×. The slower, clearer *teaching* pace comes from the pauses (0.22 s after a sentence group in the teacher preset), not from stretching the voice.
+- **Voices:** the preset default is `af_heart` (warm, expressive female), with `am_michael` (warm conversational male) as the alternative — the pair StarkRapidStudy offers per document. The older `af_bella` preset read as robotic by comparison.
 
-Measured on the same paragraph: baseline `af_heart` at 1.0× ran 18.6 s with rushed joins; teaching delivery runs 20.2 s with a pause at every sentence boundary. There is no newer official Kokoro English model than v1.0 (checked upstream), so naturalness gains come from delivery, not new weights. StarkRapidStudy uses this preset by default (`STARKTTS_VOICE` overrides the voice; recordings are keyed by delivery version so old audio is re-recorded, not reused).
-
-Prosody helpers (`prosody_units`, `_split_sentences`) are unit-tested in `tests/test_engine.py` — run them with any environment that has `kokoro-onnx` installed:
-`PYTHONPATH=. .venv/bin/python -m pytest tests/test_engine.py -q`
+`KokoroEngine.synthesize_teacher(text)` / `--teacher` apply this preset; `synthesize_text(..., group_chars=0)` reproduces the older one-sentence-per-call behaviour if you ever want it for comparison. Prosody helpers (`prosody_units`, `_split_sentences`) are unit-tested in `tests/test_engine.py`:
+`.venv/bin/python -m pytest tests/test_engine.py -q` (with `PYTHONPATH=.` if not run from the checkout root).
 
 ## Useful Options
 

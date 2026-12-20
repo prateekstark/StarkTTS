@@ -24,8 +24,8 @@ from .markdown_cleaner import SpeechSegment, chunk_text
 
 # Teaching preset: a crisp, clearly enunciated voice at an unhurried pace,
 # with longer pauses so key points land before the next one starts.
-TEACHER_VOICE = "af_bella"
-TEACHER_SPEED = 0.92
+TEACHER_VOICE = "af_heart"  # warm, expressive female; use "am_michael" via synthesize_teacher(voice=...) for the warm male option
+TEACHER_SPEED = 1.0  # Kokoro sounds most natural at 1.0; the slower teaching pace comes from the pauses
 TEACHER_SENTENCE_PAUSE = 0.22
 TEACHER_CLAUSE_PAUSE = 0.08
 
@@ -73,31 +73,44 @@ def prosody_units(
     max_chars: int = 380,
     sentence_pause: float = 0.16,
     clause_pause: float = 0.07,
+    group_chars: int = 220,
 ) -> list[tuple[str, float]]:
     """(text, pause_after_seconds) units, each short enough for one Kokoro call.
 
-    Sentences are kept whole whenever they fit — Kokoro phrases a whole
-    sentence far more naturally than fragments — and only over-long sentences
-    fall back to clause-sized pieces with a shorter pause between them.
+    Neighbouring sentences are grouped into one call (up to ``group_chars``) so
+    intonation flows across them the way it does in natural speech — isolating
+    every sentence resets the melody each time and sounds robotic. Only
+    over-long sentences fall back to clause-sized pieces, with a shorter pause.
+    ``group_chars=0`` gives the older one-sentence-per-call behaviour.
     """
     units: list[tuple[str, float]] = []
+    group = ""
     for sentence in _split_sentences(" ".join(text.split())):
-        if len(sentence) <= max_chars:
-            units.append((sentence, sentence_pause))
+        if len(sentence) > max_chars:
+            if group:
+                units.append((group, sentence_pause))
+                group = ""
+            clauses = [c.strip() for c in re.split(r"(?<=[,;:])\s+", sentence) if c.strip()]
+            piece = ""
+            for clause in clauses:  # a single clause can itself be over-long: wrap it on word boundaries
+                pieces = [clause] if len(clause) <= max_chars else _wrap_words(clause, max_chars)
+                for bit in pieces:
+                    if len(piece) + len(bit) + 1 <= max_chars:
+                        piece = f"{piece} {bit}".strip()
+                    else:
+                        if piece:
+                            units.append((piece, clause_pause))
+                        piece = bit
+            if piece:
+                units.append((piece, sentence_pause))
             continue
-        clauses = [c.strip() for c in re.split(r"(?<=[,;:])\s+", sentence) if c.strip()]
-        group = ""
-        for clause in clauses:  # a single clause can itself be over-long: wrap it on word boundaries
-            pieces = [clause] if len(clause) <= max_chars else _wrap_words(clause, max_chars)
-            for piece in pieces:
-                if len(group) + len(piece) + 1 <= max_chars:
-                    group = f"{group} {piece}".strip()
-                else:
-                    if group:
-                        units.append((group, clause_pause))
-                    group = piece
-        if group:
+        if group and (group_chars <= 0 or len(group) + len(sentence) + 1 > group_chars):
             units.append((group, sentence_pause))
+            group = sentence
+        else:
+            group = f"{group} {sentence}".strip()
+    if group:
+        units.append((group, sentence_pause))
     return units
 
 
@@ -115,8 +128,8 @@ DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "kokoro
 DEFAULT_VOICES_PATH = Path(__file__).resolve().parent.parent / "models" / "voices-v1.0.bin"
 
 RECOMMENDED_VOICES: dict[str, str] = {
-    "af_heart": "American Female — Warm, expressive, #1 ranked for natural narration (default)",
-    "af_bella": "American Female — Crisp, clear, conversational (the teaching voice: best enunciation for lessons)",
+    "af_heart": "American Female — Warm, expressive, #1 ranked for natural narration (default; the teaching voice)",
+    "af_bella": "American Female — Crisp, clear, conversational",
     "af_nicole": "American Female — Calm, smooth, podcast-style",
     "af_sarah": "American Female — Clear, neutral, articulate",
     "am_michael": "American Male — Deep, confident, great interviewer/narrator voice",
@@ -196,11 +209,12 @@ class KokoroEngine:
         *,
         sentence_pause: float = 0.16,
         clause_pause: float = 0.07,
+        group_chars: int = 220,
     ) -> np.ndarray:
-        """Synthesize a string into float32 mono PCM at 24kHz, sentence by sentence with breathing pauses."""
+        """Synthesize a string into float32 mono PCM at 24kHz, in flowing sentence groups with breathing pauses."""
         resolved_voice, lang = self._resolve_voice(voice)
         pieces: list[np.ndarray] = []
-        for unit, pause in prosody_units(text, sentence_pause=sentence_pause, clause_pause=clause_pause):
+        for unit, pause in prosody_units(text, sentence_pause=sentence_pause, clause_pause=clause_pause, group_chars=group_chars):
             pieces.append(self._speak_unit(unit, resolved_voice, lang, speed))
             if pause > 0:
                 pieces.append(np.zeros(int(self.SAMPLE_RATE * pause), dtype=np.float32))
@@ -227,6 +241,7 @@ class KokoroEngine:
         *,
         sentence_pause: float = 0.16,
         clause_pause: float = 0.07,
+        group_chars: int = 220,
         title: str | None = None,
         artist: str = "StarkTTS (Kokoro-82M)",
         progress_cb: Callable[[int, int, str], None] | None = None,
@@ -269,7 +284,7 @@ class KokoroEngine:
                         progress_cb(idx, total_segments, seg.text[:65])
 
                     voice_obj, lang = resolved.get(seg.role, resolved["narrator"])
-                    units = prosody_units(seg.text, sentence_pause=sentence_pause, clause_pause=clause_pause)
+                    units = prosody_units(seg.text, sentence_pause=sentence_pause, clause_pause=clause_pause, group_chars=group_chars)
                     for pos, (unit, pause) in enumerate(units):
                         if not unit.strip():
                             continue
